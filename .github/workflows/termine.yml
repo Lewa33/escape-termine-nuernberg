@@ -24,7 +24,7 @@ concurrency:
 jobs:
   aktualisieren:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 120
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Termine abfragen
-        run: python3 escape_room_slots.py --taeglich --days 120
+        run: python3 escape_room_slots.py --taeglich --days 366
 
       - name: Testnachricht vorbereiten
         if: ${{ inputs.test_benachrichtigung }}

@@ -5,8 +5,9 @@ Zeigt alle freien Termine für den Escape Room
 Der tägliche Lauf schreibt zusätzlich eine Seite mit allen Zimmern und einer
 Zimmerauswahl. Per iMessage gemeldet wird weiterhin nur die Zauberakademie.
 
-Fragt direkt die Buchungs-API (Quinbook) ab, mit der die Buchungsseiten
-unter https://finest-escape.de/nuernberg/ arbeiten.
+Fragt direkt die Buchungs-API ab, mit der die Buchungsseiten
+unter https://finest-escape.de/buchen/ arbeiten (seit der Umstellung im
+November 2026; das alte Quinbook-System liefert keine aktuellen Daten mehr).
 Kein Browser/Durchklicken nötig.
 
 Nutzung:
@@ -19,41 +20,45 @@ import argparse
 import html
 import json
 import os
-import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
-import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
-from html.parser import HTMLParser
 from itertools import groupby
 from pathlib import Path
+from urllib.parse import quote
 
-# Übersichts-Shop von Finest Escape Nürnberg: liefert alle Zimmer auf einmal.
-SHOP_HASH = "ac73001b1d44f4925449ce09d9f5d5ca"
-API = "https://api.quinbook.com/v2"
-TZOFFSET = -120  # Europe/Berlin (CET/CEST-Angabe, wie vom Widget genutzt)
-BUCHUNGSSEITE = "https://finest-escape.de/nuernberg/legenden-der-zauberakademie/"
+API = "https://finest-escape.de/api"
+WEBSITE = "https://finest-escape.de/buchen/"
+NUERNBERGER_STANDORTE = {"loc-nbg-zentrum", "loc-nbg-fernsehturm"}
+SEITENGROESSE = 50  # mehr liefert /buchung/naechste-termine nicht auf einmal
 WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-PAUSE_SEKUNDEN = 0.2  # zwischen den Tagesabfragen, die API nicht unnötig belasten
+PAUSE_SEKUNDEN = 21  # die API erlaubt 30 Abfragen je 10 Minuten (gemessen am 02.12.2026)
+MAX_WARTEVERSUCHE = 8  # bei HTTP 429 so oft die genannte Wartezeit abwarten
+
+# Zimmer-IDs aus dem alten Quinbook-System. Sie bleiben die internen Schlüssel, damit
+# gespeicherter Stand, NEU-Markierung, Raumprofile und Meldungen weiter zusammenpassen.
+# Neue Räume ohne Eintrag laufen unter ihrem Slug.
+ZIMMER_IDS = {
+    "der-henker": "12098",
+    "steampunk-puppenspieler": "12146",
+    "geheimnis-der-toten-moenche": "12200",
+    "sherlock-holmes": "12239",
+    "legenden-der-zauberakademie-teil-1": "12242",
+    "legenden-der-zauberakademie-teil-2": "12248",
+    "abenteuer-des-halblings": "12434",
+    "vecnas-game": "17163",
+    "auroras-magischer-wuerfel-nbg": "18792",
+    "prestige": "19197",
+}
+ZIMMER_SLUGS = {zid: slug for slug, zid in ZIMMER_IDS.items()}
 
 # Nur dieses Zimmer (Die Legenden der Zauberakademie) löst eine iMessage aus.
 UEBERWACHTES_ZIMMER = "12242"
-WEBSITE = "https://finest-escape.de/nuernberg/"
-ZIMMER_SEITEN = {
-    UEBERWACHTES_ZIMMER: BUCHUNGSSEITE,
-    "12098": WEBSITE + "der-henker/",
-    "12146": WEBSITE + "der-puppenspieler/",
-    "12200": WEBSITE + "geheimnis-der-moenche/",
-    "12239": WEBSITE + "sherlock-holmes/",
-    "12248": WEBSITE + "rueckkehr-des-dunklen-lords/",
-    "12434": WEBSITE + "abenteuer-des-halblings/",
-    "17163": WEBSITE + "vecnas-game/",
-    "18792": WEBSITE + "aurora-nuernberg/",
-    "19197": WEBSITE + "prestige/",
-}
+BUCHUNGSSEITE = WEBSITE + ZIMMER_SLUGS[UEBERWACHTES_ZIMMER]
 
 # Eckdaten von den verlinkten Raumseiten, manuell geprüft am 05.11.2026.
 # Spielerzahl, Spieldauer in Minuten, Schwierigkeit, Mindestalter, Begleitpersonen unter 16.
@@ -82,90 +87,84 @@ KONTAKT = PROJEKT + "/issues"
 MAX_ZEILEN_NACHRICHT = 15
 
 
-def api_request(path, method="GET", auth_token=None, body=None):
-    url = f"{API}{path}"
-    headers = {"Content-Type": "application/json"}
-    if auth_token:
-        headers["Authorization"] = f"Bearer {auth_token}"
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode())
+def api_request(path):
+    req = urllib.request.Request(f"{API}{path}", headers={"Accept": "application/json"})
+    for versuch in range(MAX_WARTEVERSUCHE + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.loads(resp.read().decode())
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or versuch == MAX_WARTEVERSUCHE:
+                raise
+            # Die API begrenzt Abfragen pro Zeitfenster und nennt die Wartezeit selbst.
+            warten = int(e.headers.get("Retry-After") or 60) + 2
+            print(f"API-Limit erreicht, warte {warten} s ...", flush=True)
+            time.sleep(warten)
 
 
-def get_auth_token():
-    resp = api_request(
-        "/shop/init",
-        method="POST",
-        body={
-            "iShopConfig": SHOP_HASH,
-            "language": "de",
-            "clientId": uuid.uuid4().hex,
-        },
-    )
-    return resp["authToken"]
+def zimmer_seite(zimmer_id):
+    return WEBSITE + ZIMMER_SLUGS.get(zimmer_id, zimmer_id)
 
 
-def daterange_chunks(start, end, chunk_days=14):
-    cur = start
-    while cur <= end:
-        chunk_end = min(cur + timedelta(days=chunk_days - 1), end)
-        yield cur, chunk_end
-        cur = chunk_end + timedelta(days=1)
+def nuernberger_raeume():
+    """Alle Nürnberger Räume als {zimmer_id: Raumdaten der API plus Standortadresse}."""
+    raeume = {}
+    for standort in api_request("/raeume")["locations"]:
+        if standort["id"] not in NUERNBERGER_STANDORTE:
+            continue
+        for raum in standort["rooms"]:
+            zimmer_id = ZIMMER_IDS.get(raum["slug"], raum["slug"])
+            raeume[zimmer_id] = {**raum, "adresse": standort["address"]}
+    return raeume
 
 
-def get_candidate_days(token, start, end):
-    """Tage, an denen laut Zähler-Endpunkt potenziell etwas frei ist."""
-    candidates = set()
-    for chunk_start, chunk_end in daterange_chunks(start, end):
+def freie_slots(slug, start, end):
+    """Freie Termine eines Raums von start bis end."""
+    # Die API liefert höchstens SEITENGROESSE Termine ab fromDate (einschließlich),
+    # daher ab dem letzten gelieferten Tag weiterblättern und Doppelte überspringen.
+    gefunden = {}
+    ab = start
+    while True:
         resp = api_request(
-            f"/shop/getslotscounts?tzoffset={TZOFFSET}"
-            f"&start={chunk_start.isoformat()}&end={chunk_end.isoformat()}",
-            auth_token=token,
+            f"/buchung/naechste-termine?roomSlug={quote(slug)}"
+            f"&count={SEITENGROESSE}&fromDate={ab.isoformat()}"
         )
-        for day_str, info in resp.items():
-            if info.get("available") or (info.get("count") or 0) > 0:
-                candidates.add(day_str[:10])
-    return sorted(candidates)
-
-
-def get_slots_for_day(token, day_str, raum_infos=None):
-    """Alle Zimmer des Tages als {id: name} und ihre freien Termine."""
-    resp = api_request(f"/shop/slots/{day_str}?tzoffset={TZOFFSET}", auth_token=token)
-    zimmer = {}
-    free = []
-    for event in resp.get("events", []):
-        zimmer_id = str(event["id"])
-        zimmer[zimmer_id] = event["name"].strip()
-        if raum_infos is not None:
-            raum_infos[zimmer_id] = raum_fakten(event)
-        for slot in event.get("slots", []):
-            if slot.get("available") and slot.get("free", 0) > 0:
-                start = slot["start"][11:16]
-                inner = (slot.get("slots") or [{}])[0]
-                total = (inner.get("ticketPool") or {}).get("quantity", slot["free"])
-                min_order = (inner.get("ticketPool") or {}).get("minOrder")
-                free.append((zimmer_id, start, slot["free"], total, min_order))
-    return zimmer, free
+        seite = resp.get("slots") or []
+        neue = 0
+        for slot in seite:
+            schluessel = (slot["date"], slot["startTime"])
+            if schluessel in gefunden:
+                continue
+            neue += 1
+            if start.isoformat() <= slot["date"] <= end.isoformat() and (slot.get("remainingCapacity") or 0) > 0:
+                gefunden[schluessel] = slot
+            else:
+                gefunden[schluessel] = None
+        if resp.get("reachedHorizon") or len(seite) < SEITENGROESSE or not neue or seite[-1]["date"] > end.isoformat():
+            return [s for s in gefunden.values() if s]
+        ab = date.fromisoformat(seite[-1]["date"])
+        time.sleep(PAUSE_SEKUNDEN)
 
 
 def alle_freien_termine(start, end, raum_infos=None):
     """Alle Zimmer als {id: name} und alle freien Termine, sortiert nach Datum und Uhrzeit."""
-    token = get_auth_token()
-    zimmer = {UEBERWACHTES_ZIMMER: "Die Legenden der Zauberakademie"}
+    raeume = nuernberger_raeume()
+    zimmer = {UEBERWACHTES_ZIMMER: "Legenden der Zauberakademie · Teil 1"}
     termine = []
-    for day_str in get_candidate_days(token, start, end):
-        zimmer_des_tages, freie = get_slots_for_day(token, day_str, raum_infos)
-        zimmer.update(zimmer_des_tages)
-        for zimmer_id, time_str, free, total, min_order in freie:
+    for zimmer_id, raum in raeume.items():
+        zimmer[zimmer_id] = raum["name"].strip()
+        if raum_infos is not None:
+            raum_infos[zimmer_id] = {"Standort": raum["adresse"]}
+        # Jeder Termin bucht den ganzen Raum; freie Plätze sind daher die Raumgröße.
+        for slot in freie_slots(raum["slug"], start, end):
             termine.append({
                 "zimmer_id": zimmer_id,
                 "zimmer": zimmer[zimmer_id],
-                "datum": day_str,
-                "uhrzeit": time_str,
-                "frei": free,
-                "gesamt": total,
-                "min_spieler": min_order,
+                "datum": slot["date"],
+                "uhrzeit": slot["startTime"],
+                "frei": raum["maxPlayers"],
+                "gesamt": raum["maxPlayers"],
+                "min_spieler": raum["minPlayers"],
             })
         time.sleep(PAUSE_SEKUNDEN)
     termine.sort(key=lambda t: (t["datum"], t["uhrzeit"], t["zimmer"]))
@@ -189,48 +188,6 @@ def lade_json(pfad, standard):
         return json.loads(pfad.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return standard
-
-
-class FaktenText(HTMLParser):
-    """API-HTML nur lesen; weder Markup noch Werbetexte veröffentlichen."""
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.teile = []
-
-    def handle_data(self, data):
-        self.teile.append(data)
-
-
-def raum_fakten(event):
-    parser = FaktenText()
-    parser.feed(" ".join(str(event.get(k) or "") for k in ("additionalInfo", "metaDescription")))
-    text = " ".join(" ".join(parser.teile).split())
-    fakten = {}
-    location = event.get("location") or {}
-    if isinstance(location, dict) and location.get("locationAddress1"):
-        fakten["Standort"] = str(location["locationAddress1"]).strip()
-    seats = event.get("seats")
-    if isinstance(seats, int) and not isinstance(seats, bool) and seats > 0:
-        fakten["Spielerzahl"] = f"Bis {seats} Personen (Raumkapazität)"
-    # Bewusst enge Muster: Begleitregeln niemals zu einem pauschalen Alter verkürzen.
-    if re.search(r"ab 14 Jahren mit mindestens 2 volljährigen Begleitern", text, re.I):
-        fakten["Alter"] = "Ab 14 mit mindestens 2 Volljährigen; ab 16 ohne Begleitung"
-    elif re.search(r"14 Jahre in Begleitung eines Erwachsenen, 16 Jahre ohne Begleitung", text, re.I):
-        fakten["Alter"] = "Ab 14 mit erwachsener Begleitung; ab 16 ohne Begleitung"
-    elif re.search(r"unter 16 Jahren.*eine erwachsene Begleitperson", text, re.I):
-        fakten["Begleitung"] = "Unter 16: mindestens 1 erwachsene Person"
-        if re.search(r"unter 14 Jahren.*mindestens genau so viele Erwachsenen wie Kinder", text, re.I):
-            fakten["Begleitung"] += "; unter 14: mindestens so viele Erwachsene wie Kinder"
-    else:
-        alter = re.search(r"(?:Mindestalter(?: ist)?|FSK)\s+(\d{1,2})(?: Jahre)?\b", text, re.I)
-        if alter:
-            fakten["Mindestalter"] = f"{int(alter[1])} Jahre"
-    dauer = re.search(r"(?:Spieldauer|Dauer)\s*:?\s*(\d{1,3})\s*(?:Minuten|Min\b)", text, re.I)
-    if dauer:
-        fakten["Dauer"] = f"{int(dauer[1])} Minuten"
-    if re.search(r"leicht bis mittleren Schwierigkeitsgrad", text, re.I):
-        fakten["Schwierigkeit"] = "Leicht bis mittel"
-    return fakten
 
 
 def esc(wert):
@@ -390,11 +347,7 @@ footer { border-top:1px solid var(--line); margin-top:24px; padding:12px 0 24px;
 def schreibe_html(zimmer, termine, neue_schluessel, abgefragt_um, start, end, raum_infos=None):
     """Eine eigenständige HTML-Datei mit escapten Terminen und Raumfakten."""
     raum_infos = raum_infos or {}
-    # Teil 2 heißt in der API nur „Die Rückkehr des Dunklen Lords“.
-    # Nur die HTML-Anzeige ergänzen; IDs, API-Namen im Stand und Meldungen bleiben gleich.
     teile = {"12242": 1, "12248": 2}
-    zimmer = {zid: f"Zauberakademie – Teil {teile[zid]} · {name}" if zid in teile else name
-              for zid, name in zimmer.items()}
     anzahl = Counter(t["zimmer_id"] for t in termine)
     raum_buttons = []
     karten = []
@@ -424,14 +377,14 @@ def schreibe_html(zimmer, termine, neue_schluessel, abgefragt_um, start, end, ra
         beschriftung = f"{name} ({stand})"
         if kurzinfo:
             beschriftung += ", " + ", ".join(kurzinfo).replace("*", ", Begleitregeln in der Rauminfo")
-        raum_buttons.append(f'<button type="button" class="room-choice" data-room="{esc(zid)}" data-label="{esc(kurzname)}" data-seite="{esc(ZIMMER_SEITEN.get(zid, WEBSITE))}" aria-pressed="false" aria-label="{esc(beschriftung)}"><strong>{esc(kurzname)}</strong>{meta}<span class="room-count">{esc(stand)}</span></button>')
+        raum_buttons.append(f'<button type="button" class="room-choice" data-room="{esc(zid)}" data-label="{esc(kurzname)}" data-seite="{esc(zimmer_seite(zid))}" aria-pressed="false" aria-label="{esc(beschriftung)}"><strong>{esc(kurzname)}</strong>{meta}<span class="room-count">{esc(stand)}</span></button>')
         daten = "".join(
             f'<div class="{("wide" if k in ("Standort", "Alter", "Begleitung") else "")}"><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>'
             for k, v in fakten.items()
         )
         karten.append(f'''<article class="raum-info panel" id="raum-{esc(zid)}" data-zimmer="{esc(zid)}" data-standort="{esc(standort)}">
 <h3>{esc(name)}</h3><p class="muted">{esc(stand)}</p><dl class="room-facts">{daten}</dl>
-<a href="{esc(ZIMMER_SEITEN.get(zid, WEBSITE))}">Offizielle Raumseite · Bilder &amp; Details ↗</a></article>''')
+<a href="{esc(zimmer_seite(zid))}">Offizielle Raumseite · Bilder &amp; Details ↗</a></article>''')
     raum_buttons.append(f'<button type="button" class="room-choice all-rooms" data-room="alle" data-label="Alle Zimmer" data-seite="{esc(WEBSITE)}" aria-pressed="false"><strong>Alle Zimmer</strong><span>{len(termine)} frei</span></button>')
     tage = []
     # Nach Raum bündeln: pro Tag nur ein Raumname, kompakte Zeit-Chips statt 2.500 Textzeilen.
@@ -447,7 +400,7 @@ def schreibe_html(zimmer, termine, neue_schluessel, abgefragt_um, start, end, ra
                 minimum = t.get("min_spieler")
                 mindest_text = f", mindestens {minimum} Spieler" if minimum else ""
                 beschreibung = f'{t["uhrzeit"]} Uhr, {t["frei"]} von {t["gesamt"]} Plätzen frei{mindest_text}'
-                chips.append(f'''<a class="slot" href="{esc(ZIMMER_SEITEN.get(zid, WEBSITE))}" data-stunde="{esc(t['uhrzeit'][:2])}" data-frei="{esc(t['frei'])}" data-min="{esc(minimum or '')}" aria-label="{esc(beschreibung)}" title="{esc(beschreibung)}"><span>{esc(t['uhrzeit'])}</span><span class="platz">{esc(t['frei'])} P.</span>{neu}</a>''')
+                chips.append(f'''<a class="slot" href="{esc(zimmer_seite(zid))}" data-stunde="{esc(t['uhrzeit'][:2])}" data-frei="{esc(t['frei'])}" data-min="{esc(minimum or '')}" aria-label="{esc(beschreibung)}" title="{esc(beschreibung)}"><span>{esc(t['uhrzeit'])}</span><span class="platz">{esc(t['frei'])} P.</span>{neu}</a>''')
             zeilen.append(f'<div class="raum-termine" data-zimmer="{esc(zid)}" data-standort="{esc(ort)}"><div class="raum-name"><a href="#raum-{esc(zid)}">{esc(zimmer[zid])}</a><span class="adresse">{esc(ort)}</span></div><div class="zeiten">{"".join(chips)}</div></div>')
         tage.append(f'''<section class="tag" id="tag-{esc(datum)}" data-datum="{esc(datum)}" data-wochentag="{d.weekday()}"><div class="tag-kopf"><h3>{WOCHENTAGE[d.weekday()]} · {d.strftime('%d.%m.%Y')}</h3><span class="tag-anzahl">{len(liste)} Termine</span></div>{''.join(zeilen)}</section>''')
     wochen_optionen = ''.join(f'<option value="{i}">{tag}</option>' for i, tag in enumerate(WOCHENTAGE))

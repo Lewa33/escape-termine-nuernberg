@@ -37,40 +37,38 @@ Bei unbekannter Mindestbestellmenge erscheint ein Termin nur ohne Spielerfilter.
 „NEU“ vergleicht weiterhin mit dem letzten Lauf. Zauberakademie `12248` wird als Teil 2
 kenntlich gemacht; ausschließlich Teil 1 (`12242`) löst Meldungen aus.
 
-Raum-Fakten werden während der bisherigen Tagesabfragen aus `location`, `seats`,
-`additionalInfo` und `metaDescription` gelesen. Es gibt keine weiteren Requests je Raum.
-API-HTML wird nur zur Faktenerkennung gelesen und niemals als Markup ausgegeben.
 Alle dynamischen Werte werden beim Schreiben der HTML-Datei escaped.
-Spielerzahl, Spieldauer, Schwierigkeit und Mindestalter werden für die zehn bekannten
-Räume durch die am 05.11.2026 manuell geprüften Angaben der offiziellen Raumseiten
-ergänzt (RAUMPROFILE). Diese Angaben haben bei Abweichungen Vorrang. Zum Beispiel
-nennt Auroras Raumseite „einfach“ und die API „leicht bis mittel“. Begleitregeln
-werden beim angegebenen Mindestalter berücksichtigt. Die Spielerzahl aus dem Raumprofil
-ist unabhängig vom Spielerfilter für konkrete Termine.
+Spielerzahl, Spieldauer, Schwierigkeit und Mindestalter kommen für die zehn bekannten
+Räume aus den am 05.11.2026 manuell geprüften Angaben der offiziellen Raumseiten
+(RAUMPROFILE). Begleitregeln werden beim angegebenen Mindestalter berücksichtigt.
 
 Über „E-Mail-Hinweis“ lässt sich die Zustellung der GitHub-Meldungen für
 Zauberakademie 1 einrichten. GitHub-Konto und aktivierte E-Mail-Zustellung sind
 erforderlich. Ein Abo für Issues dieses Projekts umfasst auch andere Issues.
 Die Terminseite erfasst keine E-Mail-Adressen.
 
-### Tatsächlich fehlende Angaben (API-Stichprobe vom 04.11.2026)
+## Datenquelle
 
-- **Dauer:** In den genannten Event-Feldern bei allen zehn Zimmern nicht angegeben.
-  Die Differenz zwischen Slot-Start und -Ende wird bewusst nicht als Spieldauer ausgegeben.
-- **Spielerzahl:** `seats` ist nur bei „Der Henker der Lochgefängnisse“ und „Sherlock Holmes“
-  befüllt (je 6). Bei den übrigen acht Zimmern fehlt die Raumkapazität. Eine allgemeine
-  Mindestspielerzahl oder empfohlene Teamgröße liefert keines dieser Event-Felder.
-  Terminbezogene Platzanzahlen bleiben separat sichtbar und filterbar.
-- **Schwierigkeit:** Nur bei „Auroras Magischer Würfel“ ist „leicht bis mittel“ erkennbar;
-  bei den anderen neun Zimmern fehlt eine Angabe.
-- **Mindestalter:** Bei „Auroras Magischer Würfel“ fehlt es. „Steampunk Puppenspieler“,
-  „Das Geheimnis der toten Mönche“ und „Die Abenteuer des Halbling“ nennen Begleitregeln
-  unter 16 bzw. unter 14, jedoch kein absolutes Mindestalter. Das Mindestalter
-  steht auf den offiziellen Raumseiten.
-- `additionalInfo` ist in dieser Stichprobe bei allen zehn Zimmern leer.
+Finest Escape hat im November 2026 sein Buchungssystem umgestellt. Seit dem 02.12.2026 liest
+das Skript die Schnittstelle der neuen Buchungsseiten unter `finest-escape.de/buchen/`.
+Das alte Quinbook-System antwortet zwar noch, seine Daten stimmen aber nicht mehr mit der
+echten Buchungslage überein.
 
-Von den offiziellen Seiten werden nur kurze sachliche Fakten und Namen übernommen. Bilder, vollständige Bedingungen und verbindliche Details sind
-über die jeweilige offizielle Raumseite in `ZIMMER_SEITEN` erreichbar.
+- `/api/raeume` liefert die Räume; übernommen werden nur die Nürnberger Standorte.
+- `/api/buchung/naechste-termine` liefert je Raum höchstens 50 freie Termine ab `fromDate`.
+  Das Skript blättert ab dem letzten gelieferten Tag weiter, bis zum Ende des Zeitraums
+  oder des Buchungshorizonts (zurzeit 12 Monate).
+- Jeder Termin bucht den ganzen Raum. Als freie Plätze gilt daher die Raumgröße, als
+  Mindestspielerzahl die des Raums.
+- Die Schnittstelle erlaubt 30 Abfragen je 10 Minuten (gemessen am 02.12.2026, danach HTTP 429
+  mit `Retry-After`). Das Skript wartet 21 Sekunden zwischen zwei Abfragen und bei 429 die
+  genannte Zeit. Ein Lauf über 366 Tage braucht rund 210 Abfragen, also etwa 75 Minuten.
+- Intern bleiben die alten Quinbook-Zimmer-IDs (`ZIMMER_IDS`), damit Vergleichsstand,
+  NEU-Markierung, Raumprofile und Meldungen weiter zusammenpassen. Neue Räume laufen unter
+  ihrem Slug. Links führen auf `finest-escape.de/buchen/<slug>`.
+
+Bilder, vollständige Bedingungen und verbindliche Details stehen auf der jeweiligen
+offiziellen Raumseite.
 
 ## Prüfen
 
@@ -83,8 +81,8 @@ python3 -m unittest discover -s tests -v
 Ein echter Abruf (sparsam verwenden; sendet nichts und speichert den Vergleichsstand nicht):
 
 ```sh
-HTML_DATEI=site/index.html python3 escape_room_slots.py --taeglich --nicht-senden --days 120
+HTML_DATEI=site/index.html python3 escape_room_slots.py --taeglich --nicht-senden --days 366
 ```
 
-Am Workflow wurde nur der Zeitplan auf zwei tägliche Läufe umgestellt. API-Pausen,
-Meldedatei, Issue-Zuweisung/-Erwähnung, Push-Wiederholungen und das Format des Vergleichsstands bleiben unverändert.
+Der Workflow fragt 366 Tage ab, also den ganzen Buchungshorizont. Meldedatei,
+Issue-Zuweisung/-Erwähnung, Push-Wiederholungen und das Format des Vergleichsstands bleiben unverändert.

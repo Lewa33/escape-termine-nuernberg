@@ -1,54 +1,78 @@
 import json
 import tempfile
 import unittest
+import urllib.error
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import escape_room_slots as app
 
 
-class RoomOverviewTests(unittest.TestCase):
-    def test_facts_extract_only_facts(self):
-        facts = app.raum_fakten({
-            'location': {'locationAddress1': 'Bucher Straße 76'}, 'seats': 6,
-            'additionalInfo': '',
-            'metaDescription': '<p>Mindestalter ist <b>16 Jahre</b></p><p>Werbetext</p>',
-        })
-        self.assertEqual(facts, {'Standort': 'Bucher Straße 76',
-                                'Spielerzahl': 'Bis 6 Personen (Raumkapazität)',
-                                'Mindestalter': '16 Jahre'})
-        self.assertEqual(app.raum_fakten({'seats': None, 'metaDescription': ''}), {})
+def slot(day, time='16:00', capacity=1):
+    return {'date': day, 'startTime': time, 'remainingCapacity': capacity}
 
-    def test_age_conditions_are_preserved(self):
-        for text, expected in [
-            ('Mindestalter ab 16 Jahre ohne volljährige Begleitung '
-             'ab 14 Jahren mit mindestens 2 volljährigen Begleitern', 'mindestens 2 Volljährigen'),
-            ('Mindestalter 14 Jahre in Begleitung eines Erwachsenen, '
-             '16 Jahre ohne Begleitung eines Erwachsenen.', 'Ab 14 mit erwachsener Begleitung'),
-            ('Bei Jugendlichen unter 16 Jahren, muss mindestens eine erwachsene Begleitperson '
-             'mit im Spiel sein. Bei Jugendlichen unter 14 Jahren, mindestens genau so viele '
-             'Erwachsenen wie Kinder!', 'mindestens so viele Erwachsene wie Kinder'),
-            ('FSK 16', '16 Jahre'),
-        ]:
-            with self.subTest(text=text):
-                self.assertIn(expected, ' '.join(app.raum_fakten({'metaDescription': text}).values()))
 
-    def test_duration_not_inferred_from_slot_length(self):
-        self.assertNotIn('Dauer', app.raum_fakten({'slots': [
-            {'start': '2026-11-05T16:00:00', 'end': '2026-11-05T17:00:00'}]}))
-        self.assertEqual(app.raum_fakten({'additionalInfo': 'Dauer: 60 Minuten'})['Dauer'], '60 Minuten')
+class FetchTests(unittest.TestCase):
+    def test_waits_for_retry_after_on_rate_limit(self):
+        limited = urllib.error.HTTPError('url', 429, 'Too Many Requests', {'Retry-After': '30'}, None)
+        ok = MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"slots": []}'
+        with patch.object(app.urllib.request, 'urlopen', side_effect=[limited, ok]), \
+             patch.object(app.time, 'sleep') as sleep, patch('builtins.print'):
+            self.assertEqual(app.api_request('/x'), {'slots': []})
+        sleep.assert_called_once_with(32)
 
-    def test_metadata_uses_existing_day_request_including_sold_out(self):
-        event = {'id': 12242, 'name': 'Zauberakademie', 'seats': None,
-                 'location': {'locationAddress1': 'Bucher Straße 76'}, 'slots': []}
-        facts = {}
-        with patch.object(app, 'api_request', return_value={'events': [event]}) as request:
-            rooms, free = app.get_slots_for_day('token', '2026-11-05', facts)
+    def test_other_http_errors_are_not_retried(self):
+        broken = urllib.error.HTTPError('url', 500, 'Server Error', {}, None)
+        with patch.object(app.urllib.request, 'urlopen', side_effect=broken), patch.object(app.time, 'sleep') as sleep:
+            with self.assertRaises(urllib.error.HTTPError):
+                app.api_request('/x')
+        sleep.assert_not_called()
+
+    def test_pages_from_last_date_and_skips_duplicates(self):
+        first = [slot(f'2027-01-{d:02d}') for d in range(1, 26)] + [slot(f'2027-01-{d:02d}', '18:00') for d in range(1, 26)]
+        first.sort(key=lambda s: (s['date'], s['startTime']))
+        second = [slot('2027-01-25', '18:00'), slot('2027-01-26'), slot('2027-01-27', capacity=0)]
+        pages = [{'slots': first, 'reachedHorizon': False}, {'slots': second, 'reachedHorizon': True}]
+        with patch.object(app, 'api_request', side_effect=pages) as request, patch.object(app.time, 'sleep'):
+            found = app.freie_slots('raum', date(2027, 1, 1), date(2027, 12, 31))
+        self.assertIn('fromDate=2027-01-25', request.call_args_list[1].args[0])
+        self.assertEqual(len(found), 51)
+        self.assertNotIn('2027-01-27', [s['date'] for s in found])
+
+    def test_stops_after_end_date_and_filters_range(self):
+        page = {'slots': [slot('2027-01-01'), slot('2027-02-01'), slot('2027-03-01')], 'reachedHorizon': False}
+        with patch.object(app, 'api_request', return_value=page) as request:
+            found = app.freie_slots('raum', date(2027, 1, 15), date(2027, 2, 15))
         request.assert_called_once()
-        self.assertEqual(rooms, {'12242': 'Zauberakademie'})
-        self.assertEqual(free, [])
-        self.assertEqual(facts['12242']['Standort'], 'Bucher Straße 76')
+        self.assertEqual([s['date'] for s in found], ['2027-02-01'])
+
+    def test_rooms_keep_legacy_ids_and_skip_other_cities(self):
+        rooms = {'locations': [
+            {'id': 'loc-bamberg', 'address': 'Luitpoldstraße 17', 'rooms': [
+                {'slug': 'tomb-hunter', 'name': 'Tomb Hunter', 'minPlayers': 2, 'maxPlayers': 6}]},
+            {'id': 'loc-nbg-zentrum', 'address': 'Bucher Straße 76', 'rooms': [
+                {'slug': 'legenden-der-zauberakademie-teil-1', 'name': 'Legenden der Zauberakademie · Teil 1',
+                 'minPlayers': 4, 'maxPlayers': 8},
+                {'slug': 'neuer-raum', 'name': 'Neuer Raum', 'minPlayers': 2, 'maxPlayers': 5}]},
+        ]}
+        free = {'legenden-der-zauberakademie-teil-1': [slot('2027-01-22', '14:00')], 'neuer-raum': []}
+        facts = {}
+        with patch.object(app, 'api_request', return_value=rooms), \
+             patch.object(app, 'freie_slots', side_effect=lambda s, a, b: free[s]), patch.object(app.time, 'sleep'):
+            names, slots = app.alle_freien_termine(date(2027, 1, 1), date(2027, 12, 31), facts)
+        self.assertEqual(set(names), {'12242', 'neuer-raum'})
+        self.assertEqual(slots, [{'zimmer_id': '12242', 'zimmer': 'Legenden der Zauberakademie · Teil 1',
+                                  'datum': '2027-01-22', 'uhrzeit': '14:00', 'frei': 8, 'gesamt': 8,
+                                  'min_spieler': 4}])
+        self.assertEqual(facts['12242'], {'Standort': 'Bucher Straße 76'})
+        self.assertEqual(app.zimmer_seite('12242'),
+                         'https://finest-escape.de/buchen/legenden-der-zauberakademie-teil-1')
+        self.assertEqual(app.zimmer_seite('neuer-raum'), 'https://finest-escape.de/buchen/neuer-raum')
+
+
+class RoomOverviewTests(unittest.TestCase):
 
     def test_renderer_escapes_every_api_value_and_keeps_new_badge(self):
         unsafe = '\"><img src=x onerror=alert(1)>'
