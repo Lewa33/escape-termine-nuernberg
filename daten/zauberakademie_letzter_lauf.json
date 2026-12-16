@@ -1,5 +1,5 @@
 {
-  "abgefragt_um": "15.12.2026 07:45",
+  "abgefragt_um": "16.12.2026 05:23",
   "zimmer": [
     "12098",
     "12146",
@@ -81,15 +81,6 @@
       "zimmer": "Vecnas Game",
       "datum": "2026-12-17",
       "uhrzeit": "16:50",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12098",
-      "zimmer": "Der Henker",
-      "datum": "2026-12-17",
-      "uhrzeit": "17:25",
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
@@ -689,6 +680,15 @@
       "min_spieler": 2
     },
     {
+      "zimmer_id": "12239",
+      "zimmer": "Sherlock Holmes",
+      "datum": "2026-12-25",
+      "uhrzeit": "14:55",
+      "frei": 6,
+      "gesamt": 6,
+      "min_spieler": 2
+    },
+    {
       "zimmer_id": "18792",
       "zimmer": "Auroras magischer Würfel",
       "datum": "2026-12-25",
@@ -1229,15 +1229,6 @@
       "min_spieler": 2
     },
     {
-      "zimmer_id": "17163",
-      "zimmer": "Vecnas Game",
-      "datum": "2026-12-28",
-      "uhrzeit": "20:20",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
       "zimmer_id": "12146",
       "zimmer": "Steampunk Puppenspieler",
       "datum": "2026-12-28",
@@ -1294,24 +1285,6 @@
     {
       "zimmer_id": "12434",
       "zimmer": "Abenteuer des Halblings",
-      "datum": "2026-12-29",
-      "uhrzeit": "14:55",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12200",
-      "zimmer": "Geheimnis der toten Mönche",
-      "datum": "2026-12-29",
-      "uhrzeit": "14:55",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12239",
-      "zimmer": "Sherlock Holmes",
       "datum": "2026-12-29",
       "uhrzeit": "14:55",
       "frei": 6,
@@ -1706,15 +1679,6 @@
       "min_spieler": 2
     },
     {
-      "zimmer_id": "17163",
-      "zimmer": "Vecnas Game",
-      "datum": "2027-01-01",
-      "uhrzeit": "14:55",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
       "zimmer_id": "18792",
       "zimmer": "Auroras magischer Würfel",
       "datum": "2027-01-01",
@@ -1773,15 +1737,6 @@
       "zimmer": "Sherlock Holmes",
       "datum": "2027-01-01",
       "uhrzeit": "18:10",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "17163",
-      "zimmer": "Vecnas Game",
-      "datum": "2027-01-01",
-      "uhrzeit": "18:30",
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
@@ -3528,15 +3483,6 @@
       "zimmer": "Sherlock Holmes",
       "datum": "2027-01-08",
       "uhrzeit": "18:10",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "17163",
-      "zimmer": "Vecnas Game",
-      "datum": "2027-01-08",
-      "uhrzeit": "18:30",
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
@@ -7664,15 +7610,6 @@
       "min_spieler": 2
     },
     {
-      "zimmer_id": "12098",
-      "zimmer": "Der Henker",
-      "datum": "2027-01-30",
-      "uhrzeit": "16:15",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
       "zimmer_id": "12146",
       "zimmer": "Steampunk Puppenspieler",
       "datum": "2027-01-30",
@@ -8917,15 +8854,6 @@
     {
       "zimmer_id": "12098",
       "zimmer": "Der Henker",
-      "datum": "2027-02-06",
-      "uhrzeit": "10:00",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "19197",
-      "zimmer": "Prestige",
       "datum": "2027-02-06",
       "uhrzeit": "10:00",
       "frei": 6,
@@ -12303,15 +12231,6 @@
       "zimmer": "Steampunk Puppenspieler",
       "datum": "2027-02-20",
       "uhrzeit": "17:40",
-      "frei": 6,
-      "gesamt": 6,
-      "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12434",
-      "zimmer": "Abenteuer des Halblings",
-      "datum": "2027-02-20",
-      "uhrzeit": "18:10",
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
@@ -39216,24 +39135,6 @@
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12242",
-      "zimmer": "Legenden der Zauberakademie · Teil 1",
-      "datum": "2027-06-18",
-      "uhrzeit": "14:00",
-      "frei": 8,
-      "gesamt": 8,
-      "min_spieler": 4
-    },
-    {
-      "zimmer_id": "12248",
-      "zimmer": "Legenden der Zauberakademie · Teil 2",
-      "datum": "2027-06-18",
-      "uhrzeit": "14:00",
-      "frei": 8,
-      "gesamt": 8,
-      "min_spieler": 4
     },
     {
       "zimmer_id": "12098",
@@ -49017,24 +48918,6 @@
       "frei": 6,
       "gesamt": 6,
       "min_spieler": 2
-    },
-    {
-      "zimmer_id": "12242",
-      "zimmer": "Legenden der Zauberakademie · Teil 1",
-      "datum": "2027-07-29",
-      "uhrzeit": "20:15",
-      "frei": 8,
-      "gesamt": 8,
-      "min_spieler": 4
-    },
-    {
-      "zimmer_id": "12248",
-      "zimmer": "Legenden der Zauberakademie · Teil 2",
-      "datum": "2027-07-29",
-      "uhrzeit": "20:15",
-      "frei": 8,
-      "gesamt": 8,
-      "min_spieler": 4
     },
     {
       "zimmer_id": "12146",
